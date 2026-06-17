@@ -1,0 +1,62 @@
+[project]
+name = "wsi-viewer-sdk"
+version = "2.0.0"
+description = "WSI Viewer SDK v2.0 - A modern web-based whole-slide image viewer for digital pathology"
+readme = "README.md"
+requires-python = ">=3.10,<4.0"
+license = {text = "MIT"}
+authors = [
+    {name = "WSI Viewer Team", email = "wsi-viewer@example.com"}
+]
+maintainers = [
+    {name = "WSI Viewer Team", email = "wsi-viewer@example.com"}
+]
+keywords = ["wsi", "pathology", "digital-pathology", "openslide", "viewer", "medical-imaging"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Healthcare Industry",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    "Topic :: Scientific/Engineering :: Visualization",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+  "fastapi",
+  "uvicorn[standard]",
+  "Pillow",
+  "openslide-python",
+  "openslide-bin",
+  "jinja2",
+  "python-multipart",
+  "pydantic_settings",
+  "pyyaml",
+  "redis"
+]
+
+[project.urls]
+Homepage = "https://github.com/your-repo/wsi-viewer"
+Documentation = "https://github.com/your-repo/wsi-viewer#readme"
+Repository = "https://github.com/your-repo/wsi-viewer.git"
+"Bug Tracker" = "https://github.com/your-repo/wsi-viewer/issues"
+
+[project.scripts]
+wsi-viewer = "wsi_sdk:main"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*", "wsi_sdk*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+app = ["templates/*.html", "templates/**/*.html", "static/**/*"]
+
+[dependency-groups]
+dev = ["pytest", "mypy", "ruff"]

@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>NIfTI 3D Viewer - VTK.js</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  
+  <!-- VTK.js -->
+  <script src="https://unpkg.com/vtk.js@30.5.0/dist/vtk.js"></script>
+  
+  <!-- ITK-WASM for NIfTI parsing -->
+  <script type="module">
+    import * as itk from 'https://cdn.jsdelivr.net/npm/itk-wasm@1.0.0-b.142/dist/index.min.js';
+    window.itk = itk;
+  </script>
+  
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { 
+      height: 100%; 
+      overflow: hidden; 
+      font-family: system-ui, -apple-system, sans-serif; 
+      background: #0f172a; 
+      color: white; 
+    }
+    
+    #app {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      height: 100vh;
+    }
+    
+    /* Sidebar */
+    .sidebar {
+      background: #1e293b;
+      border-right: 1px solid #334155;
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    .sidebar h2 {
+      font-size: 18px;
+      color: #60a5fa;
+      padding-bottom: 12px;
+      border-bottom: 2px solid #3b82f6;
+    }
+    
+    .info-section {
+      background: #0f172a;
+      border-radius: 8px;
+      padding: 12px;
+    }
+    
+    .info-label {
+      font-size: 11px;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 4px;
+    }
+    
+    .info-value {
+      font-size: 14px;
+      color: #e2e8f0;
+      font-weight: 500;
+    }
+    
+    .control-group {
+      background: #0f172a;
+      border-radius: 8px;
+      padding: 12px;
+    }
+    
+    .control-label {
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-bottom: 8px;
+      display: block;
+      font-weight: 500;
+    }
+    
+    input[type="range"] {
+      width: 100%;
+      margin-bottom: 6px;
+      cursor: pointer;
+    }
+    
+    .value-display {
+      font-size: 12px;
+      color: #94a3b8;
+      text-align: right;
+    }
+    
+    button {
+      width: 100%;
+      padding: 10px 16px;
+      background: #3b82f6;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: background 0.15s;
+      font-weight: 500;
+    }
+    
+    button:hover {
+      background: #2563eb;
+    }
+    
+    button.secondary {
+      background: #475569;
+    }
+    
+    button.secondary:hover {
+      background: #334155;
+    }
+    
+    .view-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    
+    .view-tab {
+      padding: 8px;
+      background: #334155;
+      border: 2px solid transparent;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      text-align: center;
+      transition: all 0.15s;
+      font-weight: 500;
+    }
+    
+    .view-tab.active {
+      background: #3b82f6;
+      border-color: #60a5fa;
+    }
+    
+    .view-tab:hover:not(.active) {
+      background: #475569;
+    }
+    
+    /* Main viewer area */
+    .viewer-container {
+      position: relative;
+      background: #000;
+    }
+    
+    #vtk-container {
+      width: 100%;
+      height: 100%;
+    }
+    
+    /* Loading overlay */
+    .loading-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.95);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    
+    .loading-spinner {
+      width: 60px;
+      height: 60px;
+      border: 4px solid #334155;
+      border-top-color: #3b82f6;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    
+    .loading-text {
+      margin-top: 20px;
+      font-size: 14px;
+      color: #94a3b8;
+    }
+    
+    .loading-progress {
+      margin-top: 12px;
+      font-size: 12px;
+      color: #60a5fa;
+    }
+    
+    /* Error message */
+    .error-message {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.98);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 1001;
+      padding: 20px;
+      text-align: center;
+    }
+    
+    .error-message.show {
+      display: flex;
+    }
+    
+    .error-icon {
+      width: 64px;
+      height: 64px;
+      color: #ef4444;
+      margin-bottom: 16px;
+    }
+    
+    .error-title {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: #fca5a5;
+    }
+    
+    .error-detail {
+      font-size: 14px;
+      color: #94a3b8;
+      max-width: 500px;
+    }
+    
+    /* Help tooltip */
+    .help-text {
+      font-size: 11px;
+      color: #64748b;
+      line-height: 1.5;
+      padding: 8px;
+      background: #1e293b;
+      border-radius: 6px;
+      border-left: 3px solid #3b82f6;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- Sidebar Controls -->
+    <aside class="sidebar">
+      <h2>🔬 NIfTI 3D Viewer</h2>
+      
+      <div class="info-section">
+        <div class="info-label">Filename</div>
+        <div class="info-value" id="filename">Loading...</div>
+      </div>
+      
+      <div class="info-section">
+        <div class="info-label">Dimensions</div>
+        <div class="info-value" id="dimensions">-</div>
+      </div>
+      
+      <div class="info-section">
+        <div class="info-label">Voxel Size</div>
+        <div class="info-value" id="voxel-size">-</div>
+      </div>
+      
+      <hr style="border: none; border-top: 1px solid #334155;">
+      
+      <div class="control-group">
+        <label class="control-label">View Mode</label>
+        <div class="view-tabs">
+          <div class="view-tab active" data-view="axial" id="tab-axial">Axial</div>
+          <div class="view-tab" data-view="coronal" id="tab-coronal">Coronal</div>
+          <div class="view-tab" data-view="sagittal" id="tab-sagittal">Sagittal</div>
+        </div>
+      </div>
+      
+      <div class="control-group">
+        <label class="control-label">Slice Position</label>
+        <input type="range" id="slice-slider" min="0" max="100" value="50">
+        <div class="value-display" id="slice-value">50 / 100</div>
+      </div>
+      
+      <div class="control-group">
+        <label class="control-label">Window Level (Center)</label>
+        <input type="range" id="window-level" min="0" max="100" value="50">
+        <div class="value-display" id="level-value">50</div>
+      </div>
+      
+      <div class="control-group">
+        <label class="control-label">Window Width (Range)</label>
+        <input type="range" id="window-width" min="1" max="100" value="50">
+        <div class="value-display" id="width-value">50</div>
+      </div>
+      
+      <button id="btn-reset">🔄 Reset View</button>
+      <button class="secondary" id="btn-fullscreen">⛶ Fullscreen</button>
+      
+      <div class="help-text">
+        💡 <strong>Tips:</strong><br>
+        • Mouse wheel: Zoom<br>
+        • Left click + drag: Pan<br>
+        • Right click + drag: Rotate (3D)
+      </div>
+    </aside>
+    
+    <!-- Main Viewer -->
+    <main class="viewer-container">
+      <div id="vtk-container"></div>
+      
+      <div class="loading-overlay" id="loading">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">Loading NIfTI file...</div>
+        <div class="loading-progress" id="progress">Initializing...</div>
+      </div>
+      
+      <div class="error-message" id="error">
+        <svg class="error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <div class="error-title">Failed to Load File</div>
+        <div class="error-detail" id="error-detail">An error occurred while loading the NIfTI file.</div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Pre-define global functions to prevent ReferenceError -->
+  <script>
+    // Placeholder functions to prevent errors if called before module loads
+    window.switchView = function(view) {
+      console.warn('switchView called before viewer initialized');
+    };
+    window.resetView = function() {
+      console.warn('resetView called before viewer initialized');
+    };
+    window.toggleFullscreen = function() {
+      console.warn('toggleFullscreen called before viewer initialized');
+    };
+    window.updateSlice = function(value) {
+      console.warn('updateSlice called before viewer initialized');
+    };
+    window.updateWindowLevel = function() {
+      console.warn('updateWindowLevel called before viewer initialized');
+    };
+  </script>
+  
+  <script type="module">
+    // Import ITK-WASM
+    import * as itk from 'https://cdn.jsdelivr.net/npm/itk-wasm@1.0.0-b.142/dist/index.min.js';
+    
+    // Global variables
+    let renderer = null;
+    let renderWindow = null;
+    let imageData = null;
+    let currentView = 'axial';
+    let sliceIndex = 0;
+    let maxSlices = 100;
+    let volumeActor = null;
+    let windowLevel = 50;
+    let windowWidth = 50;
+    
+    // Get file path from URL
+    const urlParams = new URLSearchParams(window.location.search);
+    const filePath = urlParams.get('path');
+    
+    if (!filePath) {
+      showError('No file path provided');
+    } else {
+      document.getElementById('filename').textContent = filePath.split(/[\\/]/).pop();
+      loadAndVisualizeNifti(filePath);
+    }
+    
+    async function loadAndVisualizeNifti(filePath) {
+      try {
+        updateProgress('Fetching file...');
+        
+        // Fetch the NIfTI file
+        const response = await fetch(`/api/nifti/file?path=${encodeURIComponent(filePath)}`);
+        
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        
+        updateProgress('Parsing NIfTI file...');
+        const arrayBuffer = await response.arrayBuffer();
+        
+        // Parse NIfTI using ITK-WASM
+        const { image: itkImage } = await itk.readImageFromArrayBuffer(arrayBuffer);
+        
+        console.log('ITK Image loaded:', itkImage);
+        
+        // Update metadata display
+        const dims = itkImage.size;
+        document.getElementById('dimensions').textContent = `${dims[0]} × ${dims[1]} × ${dims[2]}`;
+        
+        const spacing = itkImage.spacing;
+        document.getElementById('voxel-size').textContent = 
+          `${spacing[0].toFixed(2)} × ${spacing[1].toFixed(2)} × ${spacing[2].toFixed(2)} mm`;
+        
+        maxSlices = dims[2]; // Default to axial view
+        document.getElementById('slice-slider').max = maxSlices - 1;
+        document.getElementById('slice-slider').value = Math.floor(maxSlices / 2);
+        sliceIndex = Math.floor(maxSlices / 2);
+        updateSliceDisplay();
+        
+        updateProgress('Converting to VTK format...');
+        
+        // Convert ITK image to VTK image data
+        imageData = convertItkToVtk(itkImage);
+        
+        updateProgress('Setting up renderer...');
+        
+        // Setup VTK renderer
+        setupRenderer();
+        
+        updateProgress('Rendering...');
+        
+        // Create and render volume
+        createVolumeRenderer(imageData);
+        
+        // Hide loading overlay
+        document.getElementById('loading').style.display = 'none';
+        
+      } catch (error) {
+        console.error('Error loading NIfTI:', error);
+        showError(error.message);
+      }
+    }
+    
+    function convertItkToVtk(itkImage) {
+      const { vtkImageData, vtkDataArray } = window.vtk.Common.DataModel;
+      
+      const imageData = vtkImageData.newInstance();
+      
+      // Set dimensions
+      const dims = itkImage.size;
+      imageData.setDimensions(dims[0], dims[1], dims[2]);
+      
+      // Set spacing
+      const spacing = itkImage.spacing;
+      imageData.setSpacing(spacing[0], spacing[1], spacing[2]);
+      
+      // Set origin
+      const origin = itkImage.origin || [0, 0, 0];
+      imageData.setOrigin(origin[0], origin[1], origin[2]);
+      
+      // Set scalar data
+      const pixelData = itkImage.data;
+      const dataArray = vtkDataArray.newInstance({
+        numberOfComponents: 1,
+        values: pixelData,
+      });
+      
+      imageData.getPointData().setScalars(dataArray);
+      
+      return imageData;
+    }
+    
+    function setupRenderer() {
+      const { vtkGenericRenderWindow } = window.vtk.Rendering.Misc;
+      
+      const container = document.getElementById('vtk-container');
+      
+      renderWindow = vtkGenericRenderWindow.newInstance();
+      renderWindow.setContainer(container);
+      
+      renderer = renderWindow.getRenderer();
+      renderer.setBackground(0, 0, 0);
+      
+      // Add interaction
+      const interactor = renderWindow.getInteractor();
+      interactor.setDesiredUpdateRate(30);
+    }
+    
+    function createVolumeRenderer(vtkImageData) {
+      const { 
+        vtkImageSlice, 
+        vtkImageSliceMapper,
+        vtkColorTransferFunction,
+        vtkPiecewiseFunction 
+      } = window.vtk.Rendering.Core;
+      
+      // Create image slice mapper (for 2D viewing)
+      const mapper = vtkImageSliceMapper.newInstance();
+      mapper.setInputData(vtkImageData);
+      mapper.setSliceIndex(sliceIndex);
+      
+      // Set view direction based on current mode
+      setViewDirection(mapper);
+      
+      // Create image slice actor
+      volumeActor = vtkImageSlice.newInstance();
+      volumeActor.setMapper(mapper);
+      
+      // Apply window/level
+      applyWindowLevel(volumeActor);
+      
+      // Add to renderer
+      renderer.addVolume(volumeActor);
+      renderer.resetCamera();
+      
+      // Render
+      renderWindow.render();
+    }
+    
+    function setViewDirection(mapper) {
+      // Set the slicing direction
+      switch(currentView) {
+        case 'axial':
+          mapper.setSlicingMode(2); // Z-axis
+          break;
+        case 'coronal':
+          mapper.setSlicingMode(1); // Y-axis
+          break;
+        case 'sagittal':
+          mapper.setSlicingMode(0); // X-axis
+          break;
+      }
+    }
+    
+    function applyWindowLevel(actor) {
+      const property = actor.getProperty();
+      
+      // Calculate actual window/level values from sliders
+      // This is a simplified version - in production you'd use actual data range
+      const level = (windowLevel / 100) * 255;
+      const width = (windowWidth / 100) * 255;
+      
+      property.setColorLevel(level);
+      property.setColorWindow(width);
+    }
+    
+    // Expose functions to global scope for HTML event handlers
+    window.switchView = function(view) {
+      currentView = view;
+      
+      // Update UI
+      document.querySelectorAll('.view-tab').forEach(tab => {
+        tab.classList.toggle('active', tab.dataset.view === view);
+      });
+      
+      // Update mapper
+      if (volumeActor) {
+        const mapper = volumeActor.getMapper();
+        setViewDirection(mapper);
+        
+        // Reset slice index for new view
+        const dims = imageData.getDimensions();
+        maxSlices = view === 'axial' ? dims[2] : view === 'coronal' ? dims[1] : dims[0];
+        document.getElementById('slice-slider').max = maxSlices - 1;
+        sliceIndex = Math.floor(maxSlices / 2);
+        document.getElementById('slice-slider').value = sliceIndex;
+        updateSliceDisplay();
+        
+        mapper.setSliceIndex(sliceIndex);
+        renderWindow.render();
+      }
+    };
+    
+    window.updateSlice = function(value) {
+      sliceIndex = parseInt(value);
+      updateSliceDisplay();
+      
+      if (volumeActor) {
+        const mapper = volumeActor.getMapper();
+        mapper.setSliceIndex(sliceIndex);
+        renderWindow.render();
+      }
+    };
+    
+    function updateSliceDisplay() {
+      document.getElementById('slice-value').textContent = `${sliceIndex} / ${maxSlices - 1}`;
+    }
+    
+    window.updateWindowLevel = function() {
+      windowLevel = parseInt(document.getElementById('window-level').value);
+      windowWidth = parseInt(document.getElementById('window-width').value);
+      
+      document.getElementById('level-value').textContent = windowLevel;
+      document.getElementById('width-value').textContent = windowWidth;
+      
+      if (volumeActor) {
+        applyWindowLevel(volumeActor);
+        renderWindow.render();
+      }
+    };
+    
+    window.resetView = function() {
+      if (renderer) {
+        renderer.resetCamera();
+        renderWindow.render();
+      }
+    };
+    
+    window.toggleFullscreen = function() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen();
+      } else {
+        document.exitFullscreen();
+      }
+    };
+    
+    function updateProgress(text) {
+      document.getElementById('progress').textContent = text;
+    }
+    
+    function showError(message) {
+      document.getElementById('loading').style.display = 'none';
+      document.getElementById('error').classList.add('show');
+      document.getElementById('error-detail').textContent = message;
+    }
+    
+    // Bind event listeners after DOM is ready
+    document.addEventListener('DOMContentLoaded', () => {
+      // View tabs
+      document.querySelectorAll('.view-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+          window.switchView(tab.dataset.view);
+        });
+      });
+      
+      // Slice slider
+      document.getElementById('slice-slider').addEventListener('input', (e) => {
+        window.updateSlice(e.target.value);
+      });
+      
+      // Window level and width sliders
+      document.getElementById('window-level').addEventListener('input', () => {
+        window.updateWindowLevel();
+      });
+      document.getElementById('window-width').addEventListener('input', () => {
+        window.updateWindowLevel();
+      });
+      
+      // Buttons
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        window.resetView();
+      });
+      document.getElementById('btn-fullscreen').addEventListener('click', () => {
+        window.toggleFullscreen();
+      });
+    });
+  </script>
+</body>
+</html>

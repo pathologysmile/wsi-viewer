@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WSI Viewer 诊断页面</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 900px;
+            margin: 40px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .card {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #2563eb;
+            border-bottom: 3px solid #2563eb;
+            padding-bottom: 10px;
+        }
+        h2 {
+            color: #1e40af;
+            margin-top: 0;
+        }
+        .status {
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .success {
+            background: #d1fae5;
+            color: #065f46;
+            border-left: 4px solid #10b981;
+        }
+        .error {
+            background: #fee2e2;
+            color: #991b1b;
+            border-left: 4px solid #ef4444;
+        }
+        .warning {
+            background: #fef3c7;
+            color: #92400e;
+            border-left: 4px solid #f59e0b;
+        }
+        .info {
+            background: #dbeafe;
+            color: #1e40af;
+            border-left: 4px solid #3b82f6;
+        }
+        button {
+            background: #2563eb;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            margin: 5px;
+            font-size: 14px;
+        }
+        button:hover {
+            background: #1e40af;
+        }
+        pre {
+            background: #1f2937;
+            color: #f3f4f6;
+            padding: 15px;
+            border-radius: 6px;
+            overflow-x: auto;
+            font-size: 13px;
+        }
+        .log {
+            max-height: 300px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>🔍 WSI Viewer 诊断工具</h1>
+        <p>此页面帮助诊断前端加载问题。请打开浏览器开发者工具（F12）查看Console和Network标签。</p>
+    </div>
+
+    <div class="card">
+        <h2>1. 服务器连接测试</h2>
+        <button onclick="testHealth()">测试健康检查</button>
+        <button onclick="testAPI()">测试API端点</button>
+        <div id="server-status"></div>
+    </div>
+
+    <div class="card">
+        <h2>2. CDN资源测试</h2>
+        <button onclick="testCDN()">测试CDN资源</button>
+        <div id="cdn-status"></div>
+    </div>
+
+    <div class="card">
+        <h2>3. Vue.js测试</h2>
+        <button onclick="testVue()">测试Vue.js</button>
+        <div id="vue-status"></div>
+    </div>
+
+    <div class="card">
+        <h2>4. 诊断日志</h2>
+        <button onclick="clearLog()">清空日志</button>
+        <pre class="log" id="log"></pre>
+    </div>
+
+    <script>
+        function log(message, type = 'info') {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            const prefix = type === 'error' ? '❌' : type === 'success' ? '✅' : type === 'warning' ? '⚠️' : 'ℹ️';
+            logDiv.innerHTML += `[${timestamp}] ${prefix} ${message}\n`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+            console.log(`[${type.toUpperCase()}] ${message}`);
+        }
+
+        function clearLog() {
+            document.getElementById('log').innerHTML = '';
+            log('日志已清空');
+        }
+
+        async function testHealth() {
+            log('正在测试健康检查端点...');
+            try {
+                const response = await fetch('http://localhost:8010/health');
+                const data = await response.json();
+                
+                if (response.ok) {
+                    document.getElementById('server-status').innerHTML = `
+                        <div class="status success">
+                            <strong>✓ 服务器正常</strong><br>
+                            状态: ${data.status}<br>
+                            服务: ${data.service}<br>
+                            缓存: ${data.cache}
+                        </div>
+                    `;
+                    log('健康检查通过: ' + JSON.stringify(data), 'success');
+                } else {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+            } catch (error) {
+                document.getElementById('server-status').innerHTML = `
+                    <div class="status error">
+                        <strong>✗ 服务器连接失败</strong><br>
+                        错误: ${error.message}
+                    </div>
+                `;
+                log('健康检查失败: ' + error.message, 'error');
+            }
+        }
+
+        async function testAPI() {
+            log('正在测试API端点...');
+            try {
+                const response = await fetch('http://localhost:8010/api/tree');
+                const data = await response.json();
+                
+                if (response.ok) {
+                    let html = `<div class="status success"><strong>✓ API正常工作</strong><br>找到 ${data.length} 个根目录:<ul>`;
+                    data.forEach(root => {
+                        html += `<li>${root.name}: ${root.path}</li>`;
+                    });
+                    html += `</ul></div>`;
+                    document.getElementById('server-status').innerHTML += html;
+                    log('API测试通过', 'success');
+                } else {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+            } catch (error) {
+                document.getElementById('server-status').innerHTML += `
+                    <div class="status error">
+                        <strong>✗ API测试失败</strong><br>
+                        错误: ${error.message}
+                    </div>
+                `;
+                log('API测试失败: ' + error.message, 'error');
+            }
+        }
+
+        function testCDN() {
+            log('正在测试CDN资源...');
+            
+            // Test Vue.js
+            const vueScript = document.createElement('script');
+            vueScript.src = 'https://unpkg.com/vue@3/dist/vue.global.prod.js';
+            vueScript.onload = () => {
+                log('Vue.js CDN加载成功', 'success');
+                document.getElementById('cdn-status').innerHTML += `
+                    <div class="status success">✓ Vue.js CDN可访问</div>
+                `;
+            };
+            vueScript.onerror = () => {
+                log('Vue.js CDN加载失败！这可能是页面无法显示的原因', 'error');
+                document.getElementById('cdn-status').innerHTML += `
+                    <div class="status error">
+                        ✗ Vue.js CDN无法访问<br>
+                        <strong>解决方案:</strong><br>
+                        1. 检查网络连接<br>
+                        2. 检查防火墙/代理设置<br>
+                        3. 尝试使用本地Vue.js文件
+                    </div>
+                `;
+            };
+            document.head.appendChild(vueScript);
+            
+            // Test OpenSeadragon
+            const osdScript = document.createElement('script');
+            osdScript.src = 'https://cdn.jsdelivr.net/npm/openseadragon@5.0.1/build/openseadragon/openseadragon.min.js';
+            osdScript.onload = () => {
+                log('OpenSeadragon CDN加载成功', 'success');
+                document.getElementById('cdn-status').innerHTML += `
+                    <div class="status success">✓ OpenSeadragon CDN可访问</div>
+                `;
+            };
+            osdScript.onerror = () => {
+                log('OpenSeadragon CDN加载失败！', 'error');
+                document.getElementById('cdn-status').innerHTML += `
+                    <div class="status error">
+                        ✗ OpenSeadragon CDN无法访问<br>
+                        这会导致病理切片查看器无法工作
+                    </div>
+                `;
+            };
+            document.head.appendChild(osdScript);
+        }
+
+        function testVue() {
+            log('正在测试Vue.js...');
+            if (typeof Vue !== 'undefined') {
+                document.getElementById('vue-status').innerHTML = `
+                    <div class="status success">
+                        ✓ Vue.js已加载<br>
+                        版本: ${Vue.version || '未知'}
+                    </div>
+                `;
+                log('Vue.js可用，版本: ' + (Vue.version || '未知'), 'success');
+            } else {
+                document.getElementById('vue-status').innerHTML = `
+                    <div class="status error">
+                        ✗ Vue.js未加载<br>
+                        请检查CDN资源是否正常
+                    </div>
+                `;
+                log('Vue.js不可用', 'error');
+            }
+        }
+
+        // Auto-run tests on page load
+        window.addEventListener('load', () => {
+            log('诊断页面已加载');
+            log('请点击按钮开始测试，或按F12打开开发者工具查看详细错误');
+            
+            // Auto-test after 1 second
+            setTimeout(() => {
+                testHealth();
+                setTimeout(() => testCDN(), 1000);
+            }, 1000);
+        });
+    </script>
+</body>
+</html>

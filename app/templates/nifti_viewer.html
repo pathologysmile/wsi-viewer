@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>NIfTI/DICOM Viewer - OHIF</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  
+  <!-- OHIF Viewer Standalone -->
+  <script src="https://unpkg.com/@ohif/viewer@3.9.0-beta.97/dist/index.umd.js"></script>
+  
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    
+    #ohif-viewer-container {
+      width: 100%;
+      height: 100vh;
+      position: relative;
+    }
+    
+    /* Loading overlay */
+    .loading-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(255, 255, 255, 0.95);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    
+    .loading-spinner {
+      width: 50px;
+      height: 50px;
+      border: 4px solid #e5e7eb;
+      border-top-color: #2563eb;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    
+    .loading-text {
+      margin-top: 16px;
+      color: #6b7280;
+      font-size: 14px;
+    }
+    
+    /* Error message */
+    .error-message {
+      position: absolute;
+      inset: 0;
+      background: #fef2f2;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 1001;
+      padding: 20px;
+      text-align: center;
+    }
+    
+    .error-message.show {
+      display: flex;
+    }
+    
+    .error-icon {
+      width: 64px;
+      height: 64px;
+      color: #ef4444;
+      margin-bottom: 16px;
+    }
+    
+    .error-title {
+      font-size: 18px;
+      font-weight: 600;
+      color: #991b1b;
+      margin-bottom: 8px;
+    }
+    
+    .error-detail {
+      font-size: 14px;
+      color: #7f1d1d;
+      max-width: 500px;
+    }
+  </style>
+</head>
+<body>
+  <div id="ohif-viewer-container">
+    <div class="loading-overlay" id="loading">
+      <div class="loading-spinner"></div>
+      <div class="loading-text">Loading OHIF Viewer...</div>
+    </div>
+    
+    <div class="error-message" id="error">
+      <svg class="error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="10"/>
+        <line x1="12" y1="8" x2="12" y2="12"/>
+        <line x1="12" y1="16" x2="12.01" y2="16"/>
+      </svg>
+      <div class="error-title">Failed to Load Viewer</div>
+      <div class="error-detail" id="error-detail">An error occurred while loading the medical image viewer.</div>
+    </div>
+  </div>
+
+  <script>
+    // Get file path from URL parameters
+    const urlParams = new URLSearchParams(window.location.search);
+    const filePath = urlParams.get('path');
+    const fileType = urlParams.get('type'); // 'nifti' or 'dicom'
+    
+    if (!filePath) {
+      showError('No file path provided');
+    } else {
+      console.log('Loading file:', filePath, 'Type:', fileType);
+      initOHIFViewer(filePath, fileType);
+    }
+    
+    function showError(message) {
+      document.getElementById('loading').style.display = 'none';
+      document.getElementById('error').classList.add('show');
+      document.getElementById('error-detail').textContent = message;
+    }
+    
+    async function initOHIFViewer(filePath, fileType) {
+      try {
+        // Wait for OHIF to be available
+        if (typeof window.OHIF === 'undefined') {
+          throw new Error('OHIF Viewer library not loaded');
+        }
+        
+        // For now, show a placeholder message
+        // OHIF Viewer requires DICOMweb server or complex setup
+        // We'll implement a simpler NIfTI viewer using vtk.js instead
+        
+        document.getElementById('loading').innerHTML = `
+          <div style="text-align: center; max-width: 600px;">
+            <h2 style="color: #111827; margin-bottom: 16px;">NIfTI/DICOM Viewer</h2>
+            <p style="color: #6b7280; margin-bottom: 24px;">
+              File: ${filePath}<br>
+              Type: ${fileType || 'Unknown'}
+            </p>
+            <div style="background: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 16px; text-align: left;">
+              <strong style="color: #92400e;">⚠️ Note:</strong>
+              <p style="color: #92400e; margin-top: 8px; font-size: 14px;">
+                Full OHIF Viewer integration requires a DICOMweb server. 
+                For local NIfTI files, we recommend using:
+              </p>
+              <ul style="color: #92400e; margin-top: 8px; padding-left: 20px; font-size: 14px;">
+                <li><a href="http://www.itksnap.org/" target="_blank" style="color: #2563eb;">ITK-SNAP</a> (Desktop)</li>
+                <li><a href="https://download.slicer.org/" target="_blank" style="color: #2563eb;">3D Slicer</a> (Desktop)</li>
+                <li>Papaya Viewer (Web-based)</li>
+              </ul>
+            </div>
+            <button onclick="window.close()" style="margin-top: 24px; padding: 10px 24px; background: #2563eb; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px;">
+              Close
+            </button>
+          </div>
+        `;
+        
+        // TODO: Implement vtk.js based NIfTI viewer for direct file loading
+        // This would require:
+        // 1. Backend API to serve NIfTI file as ArrayBuffer
+        // 2. Frontend vtk.js integration
+        // 3. Volume rendering and slice navigation
+        
+      } catch (error) {
+        console.error('OHIF initialization error:', error);
+        showError(error.message);
+      }
+    }
+    
+    // Listen for messages from parent window
+    window.addEventListener('message', (event) => {
+      console.log('Received message from parent:', event.data);
+      // Handle commands from parent application if needed
+    });
+  </script>
+</body>
+</html>

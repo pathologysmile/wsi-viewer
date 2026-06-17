@@ -1,0 +1,520 @@
+"""
+WSI Viewer SDK - Whole Slide Image Viewer
+
+A modern, easy-to-use SDK for viewing digital pathology whole slide images (WSI).
+Supports multiple formats including SVS, TIFF, NDPI, MRXS, and more.
+
+Quick Start:
+    >>> from wsi_sdk import WSIViewer
+    >>> 
+    >>> # Simple usage
+    >>> viewer = WSIViewer("/path/to/slides")
+    >>> viewer.launch()
+    >>> 
+    >>> # Advanced usage with context manager
+    >>> with WSIViewer("/path/to/slides", port=9000) as v:
+    ...     print(f"Viewer running at: {v.url}")
+    ...     # Do your work here
+    >>> # Server automatically stops when exiting context
+
+Features:
+    - Web-based viewer with Deep Zoom support
+    - Multiple WSI format support (SVS, TIFF, NDPI, MRXS, etc.)
+    - NIfTI medical image support
+    - Thumbnail generation
+    - Redis caching (optional)
+    - RESTful API
+    - CORS enabled for cross-origin access
+"""
+
+__version__ = "2.0.0"
+__author__ = "WSI Viewer Team"
+__license__ = "MIT"
+
+from pathlib import Path
+from typing import Optional, List, Union, Dict, Any
+import logging
+import uvicorn
+import threading
+import time
+import sys
+import os
+import webbrowser
+from dataclasses import dataclass, field
+from enum import Enum
+
+logger = logging.getLogger(__name__)
+
+
+class LogLevel(str, Enum):
+    """Logging levels."""
+    DEBUG = "debug"
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+    CRITICAL = "critical"
+
+
+@dataclass
+class CacheConfig:
+    """Cache configuration."""
+    enabled: bool = False
+    redis_url: str = "redis://localhost:6379/0"
+    ttl_tree: int = 60  # Directory tree cache TTL (seconds)
+    ttl_thumb: int = 86400  # Thumbnail cache TTL (seconds)
+    ttl_tile: int = 3600  # Tile cache TTL (seconds)
+
+
+@dataclass
+class ThumbnailConfig:
+    """Thumbnail generation configuration."""
+    max_px: int = 512
+    prefer_associated: bool = True
+
+
+@dataclass
+class ServerConfig:
+    """Server configuration."""
+    host: str = "0.0.0.0"
+    port: int = 8010
+    workers: int = 1
+    reload: bool = False
+    log_level: LogLevel = LogLevel.INFO
+    cors_origins: List[str] = field(default_factory=lambda: ["*"])
+
+class WSIViewer:
+    """
+    WSI Viewer - Modern Whole Slide Image Viewer
+    
+    A high-level interface for viewing digital pathology images in a web browser.
+    Supports multiple WSI formats and provides an easy-to-use API.
+    
+    Args:
+        data_dir: Path to directory containing WSI files
+        label: Display name for the slide collection
+        cache: Cache configuration (optional)
+        thumbnails: Thumbnail configuration (optional)
+        server: Server configuration (optional)
+        extensions: List of supported file extensions
+        exclude: List of patterns to exclude from scanning
+        auto_open: Automatically open browser when server starts
+        
+    Example:
+        >>> from wsi_sdk import WSIViewer, CacheConfig, ThumbnailConfig
+        >>> 
+        >>> # Basic usage
+        >>> viewer = WSIViewer("/path/to/slides")
+        >>> viewer.launch()
+        >>> 
+        >>> # Advanced usage with custom config
+        >>> cache_cfg = CacheConfig(enabled=True, redis_url="redis://localhost:6379/0")
+        >>> thumb_cfg = ThumbnailConfig(max_px=1024)
+        >>> viewer = WSIViewer(
+        ...     data_dir="/path/to/slides",
+        ...     label="My Pathology Slides",
+        ...     cache=cache_cfg,
+        ...     thumbnails=thumb_cfg,
+        ...     auto_open=True
+        ... )
+        >>> viewer.launch(wait=True)
+        >>> 
+        >>> # Using as context manager
+        >>> with WSIViewer("/path/to/slides", port=9000) as v:
+        ...     print(f"Server running at {v.url}")
+        ...     # Your code here
+        >>> # Server automatically stops
+    """
+    
+    # Default supported WSI formats
+    DEFAULT_EXTENSIONS = [
+        ".svs", ".tif", ".tiff", ".ndpi", ".scn",
+        ".mrxs", ".bif", ".czi", ".dcm", ".vms", ".vmu", ".svslide",
+        ".nii", ".nii.gz"  # NIfTI support
+    ]
+    
+    DEFAULT_EXCLUDE = ["__pycache__", "*.tmp", ".git", "*.zip"]
+    
+    def __init__(
+        self,
+        data_dir: Union[str, Path],
+        label: str = "My Slides",
+        cache: Optional[CacheConfig] = None,
+        thumbnails: Optional[ThumbnailConfig] = None,
+        server: Optional[ServerConfig] = None,
+        extensions: Optional[List[str]] = None,
+        exclude: Optional[List[str]] = None,
+        auto_open: bool = False
+    ):
+        """Initialize WSI Viewer."""
+        # Validate and store data directory
+        self.data_dir = Path(data_dir).resolve()
+        if not self.data_dir.exists():
+            raise FileNotFoundError(f"Data directory does not exist: {self.data_dir}")
+        if not self.data_dir.is_dir():
+            raise NotADirectoryError(f"Path is not a directory: {self.data_dir}")
+        
+        self.label = label
+        self.auto_open = auto_open
+        
+        # Configuration objects
+        self.cache_config = cache or CacheConfig()
+        self.thumbnail_config = thumbnails or ThumbnailConfig()
+        self.server_config = server or ServerConfig()
+        
+        # File extensions
+        self.extensions = extensions or self.DEFAULT_EXTENSIONS
+        self.exclude = exclude or self.DEFAULT_EXCLUDE
+        
+        # Server state
+        self._server_thread: Optional[threading.Thread] = None
+        self._is_running = False
+        self._config_file: Optional[str] = None
+        
+        # Setup logging
+        self._setup_logging()
+        
+        logger.info(f"WSI Viewer initialized")
+        logger.info(f"  Data directory: {self.data_dir}")
+        logger.info(f"  Server: {self.server_config.host}:{self.server_config.port}")
+        logger.info(f"  Cache: {'Redis' if self.cache_config.enabled else 'In-memory'}")
+    
+    def _setup_logging(self):
+        """Setup logging based on configuration."""
+        log_level = getattr(logging, self.server_config.log_level.value.upper())
+        logging.basicConfig(
+            level=log_level,
+            format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+        )
+    """
+    WSI Viewer Server
+    
+    A simple interface to start and manage a WSI viewing server.
+    
+    Example:
+        >>> from wsi_sdk import WSIServer
+        >>> 
+        >>> # Start server with a data directory
+        >>> server = WSIServer(data_dir="/path/to/slides")
+        >>> server.start()
+        >>> 
+        >>> # Access at http://localhost:8010
+        >>> # ...
+        >>> 
+        >>> server.stop()
+    """
+    
+    def __init__(
+        self,
+        data_dir: Union[str, Path],
+        label: str = "My Slides",
+        host: str = "0.0.0.0",
+        port: int = 8010,
+        enable_cache: bool = False,
+        redis_url: Optional[str] = None,
+        extensions: Optional[List[str]] = None,
+        exclude: Optional[List[str]] = None,
+        thumbnail_max_px: int = 512,
+        workers: int = 1,
+        log_level: str = "info"
+    ):
+        """
+        Initialize WSI Server
+        
+        Args:
+            data_dir: Path to directory containing WSI files (.svs, .tif, etc.)
+            label: Display name for the slide collection
+            host: Server host address (default: 0.0.0.0)
+            port: Server port (default: 8010)
+            enable_cache: Enable Redis caching (default: False)
+            redis_url: Redis URL if caching enabled (e.g., "redis://localhost:6379/0")
+            extensions: List of supported file extensions (default: common WSI formats)
+            exclude: List of patterns to exclude (default: ["__pycache__", "*.tmp"])
+            thumbnail_max_px: Maximum thumbnail dimension in pixels (default: 512)
+            workers: Number of worker processes (default: 1)
+            log_level: Logging level (default: "info")
+        """
+        self.data_dir = Path(data_dir).resolve()
+        self.label = label
+        self.host = host
+        self.port = port
+        self.workers = workers
+        self.log_level = log_level
+        
+        # Validate data directory
+        if not self.data_dir.exists():
+            raise FileNotFoundError(f"Data directory does not exist: {self.data_dir}")
+        
+        if not self.data_dir.is_dir():
+            raise NotADirectoryError(f"Path is not a directory: {self.data_dir}")
+        
+        # Default extensions
+        self.extensions = extensions or [
+            ".svs", ".tif", ".tiff", ".ndpi", ".scn", 
+            ".mrxs", ".bif", ".czi", ".dcm", ".vms", ".vmu", ".svslide"
+        ]
+        
+        # Default exclude patterns
+        self.exclude = exclude or ["__pycache__", "*.tmp", ".git"]
+        
+        # Cache configuration
+        self.enable_cache = enable_cache
+        self.redis_url = redis_url or "redis://localhost:6379/0"
+        
+        # Thumbnail settings
+        self.thumbnail_max_px = thumbnail_max_px
+        
+        # Server state
+        self._server_thread = None
+        self._server = None
+        self._is_running = False
+        
+        logger.info(f"WSI Server initialized")
+        logger.info(f"  Data directory: {self.data_dir}")
+        logger.info(f"  Host: {self.host}:{self.port}")
+        logger.info(f"  Workers: {self.workers}")
+    
+    def _generate_config(self) -> dict:
+        """Generate configuration dictionary for the app."""
+        return {
+            "roots": [
+                {
+                    "path": str(self.data_dir),
+                    "label": self.label
+                }
+            ],
+            "exclude": self.exclude,
+            "extensions": self.extensions,
+            "cache": {
+                "enabled": self.enable_cache,
+                "redis_url": self.redis_url if self.enable_cache else None,
+                "ttl_seconds": {
+                    "tree": 60,
+                    "thumb": 86400,
+                    "tile": 3600
+                }
+            },
+            "thumbnails": {
+                "max_px": self.thumbnail_max_px,
+                "prefer_associated": True
+            },
+            "cors_allow_origins": ["*"]
+        }
+    
+    def _run_server(self):
+        """Run the uvicorn server (internal method)."""
+        try:
+            # Set environment variable for config
+            import tempfile
+            import json
+            
+            # Create temporary config file
+            config_data = self._generate_config()
+            with tempfile.NamedTemporaryFile(mode='w', suffix='.yml', delete=False) as f:
+                import yaml
+                yaml.dump(config_data, f)
+                config_path = f.name
+            
+            # Set config path environment variable
+            os.environ['WSI_CONFIG'] = config_path
+            
+            logger.info(f"Starting WSI Viewer server on {self.host}:{self.port}")
+            logger.info(f"Config file: {config_path}")
+            
+            # Import and run the app
+            from app.main import app
+            
+            uvicorn.run(
+                app,
+                host=self.host,
+                port=self.port,
+                workers=self.workers,
+                log_level=self.log_level
+            )
+            
+        except Exception as e:
+            logger.error(f"Server error: {e}")
+            raise
+        finally:
+            self._is_running = False
+    
+    def start(self, blocking: bool = False):
+        """
+        Start the WSI Viewer server
+        
+        Args:
+            blocking: If True, block until server stops. If False, run in background.
+        """
+        if self._is_running:
+            logger.warning("Server is already running")
+            return
+        
+        self._is_running = True
+        
+        if blocking:
+            # Run in current thread (blocking)
+            self._run_server()
+        else:
+            # Run in background thread
+            self._server_thread = threading.Thread(
+                target=self._run_server,
+                daemon=True,
+                name="WSI-Server"
+            )
+            self._server_thread.start()
+            
+            # Wait for server to start
+            time.sleep(2)
+            logger.info(f"Server started in background")
+            logger.info(f"Access the viewer at: http://localhost:{self.port}")
+    
+    def stop(self):
+        """Stop the WSI Viewer server."""
+        if not self._is_running:
+            logger.warning("Server is not running")
+            return
+        
+        logger.info("Stopping server...")
+        self._is_running = False
+        
+        # Note: uvicorn doesn't have a clean stop from another thread
+        # The daemon thread will exit when main process exits
+        logger.info("Server stopped")
+    
+    @property
+    def is_running(self) -> bool:
+        """Check if server is running."""
+        return self._is_running
+    
+    def get_url(self) -> str:
+        """Get the server URL."""
+        host = "localhost" if self.host == "0.0.0.0" else self.host
+        return f"http://{host}:{self.port}"
+    
+    def __enter__(self):
+        """Context manager entry."""
+        self.start(blocking=False)
+        return self
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Context manager exit."""
+        self.stop()
+        return False
+
+
+def quick_start(data_dir: Union[str, Path], **kwargs):
+    """
+    Quick start function to launch WSI Viewer with minimal configuration
+    
+    Args:
+        data_dir: Path to directory containing WSI files
+        **kwargs: Additional arguments passed to WSIServer
+        
+    Example:
+        >>> from wsi_sdk import quick_start
+        >>> quick_start("/path/to/slides")
+    """
+    server = WSIServer(data_dir=data_dir, **kwargs)
+    server.start(blocking=True)
+
+
+# Convenience function for command-line usage
+def main():
+    """Command-line entry point."""
+    import argparse
+    
+    parser = argparse.ArgumentParser(
+        description="WSI Viewer - Whole Slide Image Viewer",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Start with default settings
+  wsi-viewer /path/to/slides
+  
+  # Start on custom port
+  wsi-viewer /path/to/slides --port 9000
+  
+  # Start with multiple workers
+  wsi-viewer /path/to/slides --workers 4
+  
+  # Enable Redis caching
+  wsi-viewer /path/to/slides --enable-cache --redis-url redis://localhost:6379/0
+        """
+    )
+    
+    parser.add_argument(
+        "data_dir",
+        type=str,
+        help="Path to directory containing WSI files"
+    )
+    parser.add_argument(
+        "--label",
+        type=str,
+        default="My Slides",
+        help="Display name for the slide collection (default: My Slides)"
+    )
+    parser.add_argument(
+        "--host",
+        type=str,
+        default="0.0.0.0",
+        help="Server host address (default: 0.0.0.0)"
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8010,
+        help="Server port (default: 8010)"
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Number of worker processes (default: 1)"
+    )
+    parser.add_argument(
+        "--enable-cache",
+        action="store_true",
+        help="Enable Redis caching"
+    )
+    parser.add_argument(
+        "--redis-url",
+        type=str,
+        default="redis://localhost:6379/0",
+        help="Redis URL (default: redis://localhost:6379/0)"
+    )
+    parser.add_argument(
+        "--thumbnail-size",
+        type=int,
+        default=512,
+        help="Maximum thumbnail dimension in pixels (default: 512)"
+    )
+    parser.add_argument(
+        "--log-level",
+        type=str,
+        default="info",
+        choices=["debug", "info", "warning", "error", "critical"],
+        help="Logging level (default: info)"
+    )
+    
+    args = parser.parse_args()
+    
+    try:
+        quick_start(
+            data_dir=args.data_dir,
+            label=args.label,
+            host=args.host,
+            port=args.port,
+            workers=args.workers,
+            enable_cache=args.enable_cache,
+            redis_url=args.redis_url,
+            thumbnail_max_px=args.thumbnail_size,
+            log_level=args.log_level
+        )
+    except KeyboardInterrupt:
+        print("\nServer stopped by user")
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

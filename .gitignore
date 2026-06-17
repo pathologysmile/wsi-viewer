@@ -1,0 +1,29 @@
+__pycache__
+*.egg-info
+slides/
+config.yml
+docker-compose-local.yml
+.env
+
+# Virtual environment
+.venv/
+venv/
+
+# Build artifacts
+dist/
+build/
+*.whl
+*.tar.gz
+.pytest_cache
+.mypy_cache
+
+# Local temp config
+temp_config.yml
+
+# Vendored third-party source (optional: remove this line to include them)
+Slicer-main/
+itksnap-master/
+
+# IDE
+.vscode/
+.idea/
